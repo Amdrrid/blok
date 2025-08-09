@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Surat Cinta 3D</title>
+    <!-- Tailwind CSS CDN for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js CDN for 3D rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Font Awesome for icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css">
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden; /* Sembunyikan scrollbar */
+            font-family: 'Inter', sans-serif; /* Gunakan font Inter */
+            background-color: #fce7f3; /* Latar belakang pink muda */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh; /* Pastikan seluruh tinggi viewport terisi */
+        }
+        #container {
+            position: relative;
+            width: 100%;
+            /* Sesuaikan tinggi agar ada ruang untuk kotak pesan di bawah */
+            height: calc(100vh - 180px); /* Disesuaikan karena tidak ada textarea */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-grow: 1; /* Biarkan container mengambil ruang yang tersedia */
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        .message-controls {
+            position: relative; /* Gunakan relative agar flexbox bekerja */
+            bottom: 0;
+            left: 0;
+            width: 90%;
+            max-width: 600px;
+            background-color: white;
+            padding: 1.5rem;
+            border-radius: 1rem; /* Sudut membulat */
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            text-align: center;
+            z-index: 10; /* Pastikan di atas kanvas */
+            margin-bottom: 20px; /* Jarak dari bawah */
+        }
+        .loading-spinner {
+            border: 4px solid rgba(0, 0, 0, 0.1);
+            border-left: 4px solid #f97316; /* Warna oranye */
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none; /* Tersembunyi secara default */
+            z-index: 5;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .navigation-buttons {
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+            margin-top: 1rem;
+        }
+
+        /* Modal styling - tetap ada jika ada validasi lain di masa depan */
+        .modal {
+            position: fixed;
+            inset: 0;
+            background-color: rgba(0, 0, 0, 0.5); /* Overlay semi-transparan */
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000; /* Pastikan di atas semua elemen lain */
+        }
+        .modal-content {
+            background-color: white;
+            padding: 1.5rem;
+            border-radius: 0.75rem; /* Sudut membulat */
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            text-align: center;
+            max-width: 90%;
+            width: 350px;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <div class="loading-spinner" id="loadingSpinner"></div>
+    </div>
+
+    <div class="message-controls">
+        <h1 class="text-3xl font-bold mb-4 text-pink-600">Surat Cinta 3D untukmu!</h1>
+        <div class="navigation-buttons">
+            <button id="prevPageBtn" class="bg-purple-500 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded-full shadow-lg transition duration-300 ease-in-out transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed">
+                <i class="fas fa-arrow-left"></i> Sebelumnya
+            </button>
+            <span id="currentPageDisplay" class="text-xl font-semibold text-gray-800 flex items-center justify-center min-w-[100px]">Halaman 1/1</span>
+            <button id="nextPageBtn" class="bg-purple-500 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded-full shadow-lg transition duration-300 ease-in-out transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed">
+                Selanjutnya <i class="fas fa-arrow-right"></i>
+            </button>
+        </div>
+        <p class="mt-4 text-sm text-gray-500">
+            Geser atau sentuh kubus untuk memutar secara manual.
+        </p>
+    </div>
+
+    <!-- Message Modal - Tetap ada untuk penggunaan di masa depan, meskipun tidak digunakan secara langsung saat ini -->
+    <div id="messageModal" class="modal hidden">
+        <div class="modal-content">
+            <p id="modalMessage" class="text-lg text-gray-800 mb-4"></p>
+            <button id="closeModalBtn" class="bg-pink-500 hover:bg-pink-600 text-white font-bold py-2 px-4 rounded-full">OK</button>
+        </div>
+    </div>
+
+    <script type="module">
+        // Variabel global untuk scene Three.js
+        let scene, camera, renderer, cube;
+        let isDragging = false;
+        let previousMousePosition = { x: 0, y: 0 };
+        let messagesArray = [];
+        let currentPageIndex = 0;
+        const maxPages = 6; // Maksimal sisi kubus yang dapat menjadi halaman
+        const charsPerPage = 180; // Estimasi kasar karakter per halaman untuk penyesuaian teks
+
+        // Variabel animasi untuk membalik halaman
+        let targetRotationY = 0;
+        let targetRotationX = 0;
+        let rotationSpeed = 0.05; // Kecepatan interpolasi rotasi
+
+        // Pesan cinta yang sudah ditentukan
+        const predefinedLoveMessage = `
+            Sayangku, setiap detak jantungku adalah melodi yang merayakan kehadiranmu. Kamu adalah bintang paling terang di langit malamku, membimbingku melewati kegelapan dan mengisi duniaku dengan cahaya yang tak terhingga. Aku mencintaimu lebih dari kata-kata bisa mengungkapkan.
+            \n\nSetiap momen bersamamu adalah harta yang tak ternilai. Senyummu adalah matahari pagiku, tawa adalah musik yang menenangkan jiwaku, dan pelukanmu adalah tempat paling aman di dunia ini. Bersamamu, aku menemukan makna sejati dari kebahagiaan.
+            \n\nIngatkah saat pertama kali kita bertemu? Sejak saat itu, duniaku berubah menjadi lebih indah. Kamu mengajariku apa itu cinta sejati, kesabaran, dan pengertian. Kamu adalah inspirasiku, kekasihku, dan sahabat terbaikku.
+            \n\nAku berjanji untuk selalu ada untukmu, di setiap suka dan duka. Aku akan mencintaimu, menghormatimu, dan menghargaimu setiap hari. Bersamamu, setiap hari adalah petualangan baru yang ingin kulalui.
+            \n\nCintaku padamu tak bertepi dan takkan pernah pudar. Kamu adalah impian yang menjadi kenyataan, keajaiban yang tak pernah berhenti memukau. Aku sangat bersyukur memilikimu dalam hidupku.
+            \n\nIni adalah hanya beberapa kata dari hati yang mencintaimu seutuhnya. Semoga surat 3D ini membawa senyum di wajahmu dan mengingatkanmu betapa berharganya dirimu bagiku. Selamanya milikmu.
+        `.trim(); // Menghilangkan spasi ekstra di awal/akhir
+
+        // Fungsi untuk menampilkan pesan modal (dibiarkan untuk potensi penggunaan masa depan)
+        function showMessageModal(message) {
+            document.getElementById('modalMessage').textContent = message;
+            document.getElementById('messageModal').classList.remove('hidden');
+        }
+
+        // Fungsi untuk menyembunyikan pesan modal
+        function hideMessageModal() {
+            document.getElementById('messageModal').classList.add('hidden');
+        }
+
+        // Fungsi untuk membuat CanvasTexture dengan teks
+        function createTextCanvas(text, width, height) {
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+
+            ctx.fillStyle = '#fef08a'; // Latar belakang kuning muda untuk halaman
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = '#4a044e'; // Warna teks ungu gelap
+            ctx.font = 'bold 30px Inter'; // Ukuran dan jenis font
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top'; // Mengatur garis dasar teks ke atas
+
+            // Fungsi untuk membungkus teks dalam baris
+            function wrapText(context, text, x, y, maxWidth, lineHeight) {
+                const words = text.split(' ');
+                let line = '';
+                let testLine = '';
+                let metrics;
+                let ly = y;
+
+                for (let n = 0; n < words.length; n++) {
+                    testLine = line + words[n] + ' ';
+                    metrics = context.measureText(testLine);
+                    const testWidth = metrics.width;
+
+                    if (testWidth > maxWidth && n > 0) {
+                        context.fillText(line, x, ly);
+                        line = words[n] + ' ';
+                        ly += lineHeight;
+                    } else {
+                        line = testLine;
+                    }
+                }
+                context.fillText(line, x, ly);
+            }
+
+            const padding = 40; // Padding dari tepi kanvas
+            const lineHeight = 40; // Tinggi setiap baris teks
+            const textX = width / 2; // Posisi X untuk teks tengah
+            const textY = padding; // Posisi Y awal untuk teks
+
+            // Ubah baris ini: Hapus penambahan nomor halaman
+            wrapText(ctx, text, textX, textY, width - padding * 2, lineHeight);
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        // Inisialisasi scene Three.js
+        function init() {
+            const container = document.getElementById('container');
+            const spinner = document.getElementById('loadingSpinner');
+            spinner.style.display = 'block'; // Tampilkan spinner
+
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xfce7f3); // Cocokkan latar belakang body
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(75, container.clientWidth / container.clientHeight, 0.1, 1000);
+            camera.position.z = 10; // Mendekatkan kamera untuk melihat detail kubus
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // Aktifkan alpha untuk latar belakang transparan
+            renderer.setSize(container.clientWidth, container.clientHeight);
+            container.appendChild(renderer.domElement);
+
+            // Lights
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7); // Cahaya putih lembut
+            scene.add(ambientLight);
+
+            const directionalLight1 = new THREE.DirectionalLight(0xffffff, 0.6);
+            directionalLight1.position.set(5, 10, 7.5).normalize();
+            scene.add(directionalLight1);
+
+            const directionalLight2 = new THREE.DirectionalLight(0xffffff, 0.4);
+            directionalLight2.position.set(-5, -10, -7.5).normalize();
+            scene.add(directionalLight2);
+
+            spinner.style.display = 'none'; // Sembunyikan spinner setelah scene dimuat
+        }
+
+        // Fungsi untuk membuat atau memperbarui kubus 3D dengan halaman teks
+        function createOrUpdateCube(fullMessage) {
+            // Hapus kubus yang ada jika ada
+            if (cube) {
+                scene.remove(cube);
+                cube.geometry.dispose();
+                cube.material.forEach(mat => {
+                    if (mat.map) mat.map.dispose();
+                    mat.dispose();
+                });
+            }
+
+            // Membagi pesan menjadi beberapa halaman (batas karakter sederhana untuk saat ini)
+            messagesArray = [];
+            let currentChunk = '';
+            const words = fullMessage.split(' ');
+            for (const word of words) {
+                // Tambahkan pengecekan untuk baris baru eksplisit (\n\n) sebagai pemisah halaman
+                if (word.includes('\n\n')) {
+                    const parts = word.split('\n\n');
+                    currentChunk += (currentChunk === '' ? '' : ' ') + parts[0];
+                    messagesArray.push(currentChunk.trim());
+                    currentChunk = parts[1] || ''; // Mulai chunk baru dengan bagian kedua jika ada
+                    continue;
+                }
+
+                if ((currentChunk + word).length <= charsPerPage || currentChunk === '') {
+                    currentChunk += (currentChunk === '' ? '' : ' ') + word;
+                } else {
+                    messagesArray.push(currentChunk.trim());
+                    currentChunk = word;
+                }
+            }
+            if (currentChunk.trim() !== '') {
+                messagesArray.push(currentChunk.trim());
+            }
+            // Pastikan tidak melebihi jumlah halaman maksimal
+            messagesArray = messagesArray.slice(0, maxPages);
+
+            // Isi dengan halaman kosong jika kurang dari 6 (untuk semua sisi)
+            while (messagesArray.length < maxPages) {
+                messagesArray.push(''); // String kosong untuk halaman kosong
+            }
+
+            const cubeSize = 5; // Ukuran kubus
+            const materials = [];
+
+            // Urutan sisi kubus untuk BoxGeometry:
+            // 0: kanan (+X)
+            // 1: kiri (-X)
+            // 2: atas (+Y)
+            // 3: bawah (-Y)
+            // 4: depan (+Z)
+            // 5: belakang (-Z)
+
+            // Mapping halaman ke sisi kubus:
+            // Halaman 1 -> Depan (indeks 4)
+            // Halaman 2 -> Kanan (indeks 0)
+            // Halaman 3 -> Belakang (indeks 5)
+            // Halaman 4 -> Kiri (indeks 1)
+            // Halaman 5 -> Atas (indeks 2)
+            // Halaman 6 -> Bawah (indeks 3)
+
+            const pageToFaceMap = [4, 0, 5, 1, 2, 3]; // Mengatur urutan tampilan halaman
+
+            // Buat array material dengan dummy/placeholder terlebih dahulu
+            const tempMaterials = new Array(6).fill(null);
+
+            messagesArray.forEach((msg, index) => {
+                // Hapus penambahan nomor halaman di sini
+                const pageText = msg;
+                const texture = createTextCanvas(pageText, 512, 512); // Ukuran kanvas untuk tekstur
+                const material = new THREE.MeshLambertMaterial({ map: texture }); // Gunakan Lambert untuk interaksi cahaya
+                tempMaterials[pageToFaceMap[index]] = material; // Tempatkan material di indeks sisi yang benar
+            });
+
+            // Isi slot yang kosong dengan material default (kosong/putih) jika ada halaman yang kurang dari 6
+            for(let i = 0; i < 6; i++) {
+                if (!tempMaterials[i]) {
+                    const blankTexture = createTextCanvas('', 512, 512);
+                    tempMaterials[i] = new THREE.MeshLambertMaterial({ map: blankTexture });
+                }
+            }
+
+            const geometry = new THREE.BoxGeometry(cubeSize, cubeSize, cubeSize);
+            cube = new THREE.Mesh(geometry, tempMaterials);
+            scene.add(cube);
+
+            currentPageIndex = 0; // Atur ulang indeks halaman saat kubus baru dibuat
+            updatePageDisplay();
+            // Posisikan kubus untuk menampilkan halaman pertama (depan) secara default
+            cube.rotation.y = 0;
+            cube.rotation.x = 0;
+            targetRotationY = 0;
+            targetRotationX = 0;
+        }
+
+        // Memperbarui teks tampilan halaman saat ini dan status tombol navigasi
+        function updatePageDisplay() {
+            document.getElementById('currentPageDisplay').textContent = `Halaman ${currentPageIndex + 1}/${messagesArray.length}`;
+
+            // Nonaktifkan/aktifkan tombol navigasi
+            document.getElementById('prevPageBtn').disabled = currentPageIndex === 0;
+            document.getElementById('nextPageBtn').disabled = currentPageIndex === messagesArray.length - 1;
+        }
+
+        // Animasi rotasi kubus ke halaman target
+        function animateRotation() {
+            if (cube) {
+                // Mapping currentPageIndex ke rotasi target spesifik
+                switch (currentPageIndex) {
+                    case 0: // Depan
+                        targetRotationY = 0;
+                        targetRotationX = 0;
+                        break;
+                    case 1: // Kanan
+                        targetRotationY = -Math.PI / 2;
+                        targetRotationX = 0;
+                        break;
+                    case 2: // Belakang
+                        targetRotationY = -Math.PI;
+                        targetRotationX = 0;
+                        break;
+                    case 3: // Kiri
+                        targetRotationY = -3 * Math.PI / 2;
+                        targetRotationX = 0;
+                        break;
+                    case 4: // Atas
+                        targetRotationY = 0;
+                        targetRotationX = Math.PI / 2;
+                        break;
+                    case 5: // Bawah
+                        targetRotationY = 0;
+                        targetRotationX = -Math.PI / 2;
+                        break;
+                }
+
+                // Terapkan interpolasi rotasi jika tidak sedang diseret secara manual
+                if (!isDragging) {
+                    cube.rotation.y += (targetRotationY - cube.rotation.y) * rotationSpeed;
+                    cube.rotation.x += (targetRotationX - cube.rotation.x) * rotationSpeed;
+                }
+            }
+        }
+
+        // Loop animasi
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Otomatis menganimasikan rotasi menuju target jika tidak sedang diseret
+            animateRotation();
+
+            renderer.render(scene, camera);
+        }
+
+        // Menangani perubahan ukuran jendela
+        function onWindowResize() {
+            const container = document.getElementById('container');
+            camera.aspect = container.clientWidth / container.clientHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(container.clientWidth, container.clientHeight);
+        }
+
+        // Interaksi mouse untuk rotasi
+        function onMouseDown(event) {
+            isDragging = true;
+            previousMousePosition = {
+                x: event.clientX,
+                y: event.clientY
+            };
+        }
+
+        function onMouseMove(event) {
+            if (!isDragging || !cube) return; // Pastikan kubus ada
+
+            const deltaX = event.clientX - previousMousePosition.x;
+            const deltaY = event.clientY - previousMousePosition.y;
+
+            cube.rotation.y += deltaX * 0.01;
+            cube.rotation.x += deltaY * 0.01;
+
+            previousMousePosition = {
+                x: event.clientX,
+                y: event.clientY
+            };
+        }
+
+        function onMouseUp() {
+            isDragging = false;
+        }
+
+        // Interaksi sentuhan untuk rotasi (untuk perangkat seluler)
+        function onTouchStart(event) {
+            if (event.touches.length === 1) {
+                isDragging = true;
+                previousMousePosition = {
+                    x: event.touches[0].clientX,
+                    y: event.touches[0].clientY
+                };
+            }
+        }
+
+        function onTouchMove(event) {
+            if (!isDragging || event.touches.length !== 1 || !cube) return; // Pastikan kubus ada
+
+            const deltaX = event.touches[0].clientX - previousMousePosition.x;
+            const deltaY = event.touches[0].clientY - previousMousePosition.y;
+
+            cube.rotation.y += deltaX * 0.01;
+            cube.rotation.x += deltaY * 0.01;
+
+            previousMousePosition = {
+                x: event.touches[0].clientX,
+                y: event.touches[0].clientY
+            };
+            event.preventDefault(); // Mencegah scrolling saat menyeret
+        }
+
+        function onTouchEnd() {
+            isDragging = false;
+        }
+
+        // Event listener
+        window.addEventListener('resize', onWindowResize, false);
+        const containerElement = document.getElementById('container'); // Mendengarkan pada container untuk mouse/sentuhan
+        containerElement.addEventListener('mousedown', onMouseDown, false);
+        containerElement.addEventListener('mousemove', onMouseMove, false);
+        containerElement.addEventListener('mouseup', onMouseUp, false);
+        containerElement.addEventListener('touchstart', onTouchStart, false);
+        containerElement.addEventListener('touchmove', onTouchMove, false);
+        containerElement.addEventListener('touchend', onTouchEnd, false);
+
+        document.getElementById('prevPageBtn').addEventListener('click', () => {
+            if (currentPageIndex > 0) {
+                currentPageIndex--;
+                updatePageDisplay();
+            }
+        });
+
+        document.getElementById('nextPageBtn').addEventListener('click', () => {
+            if (currentPageIndex < messagesArray.length - 1) {
+                currentPageIndex++;
+                updatePageDisplay();
+            }
+        });
+
+        // Event listener untuk tombol tutup modal
+        document.getElementById('closeModalBtn').addEventListener('click', hideMessageModal);
+
+        // Inisialisasi dan animasikan saat jendela dimuat
+        window.onload = function() {
+            init();
+            animate();
+            // Buat kubus dengan pesan yang sudah ditentukan saat halaman dimuat
+            createOrUpdateCube(predefinedLoveMessage);
+        };
+    </script>
+</body>
+</html>
